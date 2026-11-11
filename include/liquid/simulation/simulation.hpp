@@ -82,9 +82,12 @@ public:
         std::vector<ensemble::ObservableDef> observables,
         StoppingCriteria                     stopping,
         EnsembleConfig                       config,
-        ensemble::AllocatorPolicy            policy =
-            ensemble::make_uniform_policy(42))
+        ensemble::AllocatorPolicy            policy = {})
     {
+        // Empty policy -> uniform policy seeded from config.global_seed
+        // (previously a fixed seed 42, which silently ignored global_seed).
+        if (!policy) policy = ensemble::make_uniform_policy(config.global_seed);
+
         struct GenericImpl : Impl {
             SystemType system;
             ensemble::EnsembleManager<SystemType, StepperType> manager;
@@ -119,8 +122,7 @@ public:
         std::vector<ensemble::ObservableDef> observables,
         StoppingCriteria                     stopping,
         EnsembleConfig                       config,
-        ensemble::AllocatorPolicy            policy =
-            ensemble::make_uniform_policy(42))
+        ensemble::AllocatorPolicy            policy = {})
     {
         return make<SparseOpenSystem, ode::DormandPrince45>(
             std::move(system), std::move(observables),
@@ -133,8 +135,7 @@ public:
         std::vector<ensemble::ObservableDef> observables,
         StoppingCriteria                     stopping,
         EnsembleConfig                       config,
-        ensemble::AllocatorPolicy            policy =
-            ensemble::make_uniform_policy(42))
+        ensemble::AllocatorPolicy            policy = {})
     {
         return make<DenseOpenSystem, ode::DormandPrince45>(
             std::move(system), std::move(observables),

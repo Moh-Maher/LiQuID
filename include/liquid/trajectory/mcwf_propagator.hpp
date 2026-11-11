@@ -16,8 +16,11 @@
 //   3. Check: did ‖|ψ(t+dt)⟩‖² drop below r?
 //      NO  → accept step, advance t, update diagnostics, continue loop
 //      YES → a jump occurred in [t, t+dt]
-//             a. Simple jump location: use t+dt as jump time (Phase 1)
-//             b. Compute jump channel probabilities pₖ = ‖Lₖ|ψ⟩‖²
+//             a. Locate the jump time: bisection on ‖ψ(τ)‖² = r, where ψ(τ)
+//                is the cubic Hermite interpolant of the accepted step
+//                (uses ψ(t), ψ(t+dt) and the derivatives -iH_eff ψ at both
+//                ends; interpolation error O(dt⁴))
+//             b. Compute jump channel probabilities pₖ = ‖Lₖ|ψ(t_jump)⟩‖²
 //             c. Select channel by weighted draw from rng
 //             d. Apply jump: |ψ⟩ → Lₖ|ψ⟩ / ‖Lₖ|ψ⟩‖
 //             e. Redraw r from rng
@@ -44,6 +47,7 @@
 #include <algorithm>
 #include <cassert>
 #include <chrono>
+#include <cmath>
 #include <numeric>
 #include <vector>
 
@@ -79,6 +83,9 @@ public:
         , psi_scratch_(system->hilbert_dim())
         , psi_proposed_(system->hilbert_dim())
         , psi_before_(system->hilbert_dim())
+        , psi_interp_(system->hilbert_dim())
+        , f0_(system->hilbert_dim())
+        , f1_(system->hilbert_dim())
         , accum_tmp_(system->hilbert_dim())
         , prob_scratch_(system->num_channels(), 0.0)
     {
@@ -145,7 +152,7 @@ public:
 
             core.dt_last  = result.dt_next;
             core.err_last = result.local_err;
-            dt            = result.dt_next;
+            dt            = std::min(result.dt_next, config_.dt_max);
 
             // Check for quantum jump
             const Real norm_sq_proposed = psi_proposed_.norm_sq();
@@ -155,21 +162,46 @@ public:
                 core.psi.copy_from(psi_proposed_);
                 core.t += result.dt_taken;
             } else {
-                // Jump detected in [t_before, t_before + dt_taken]
-                // Phase 1: simple jump location — use the proposed time
-                // (no bisection). The jump is placed at t_before + dt_taken.
-                // Phase 3 will replace this with interpolation + bisection.
-                const Real t_jump = core.t + result.dt_taken;
-                const Real norm_before = core.psi.norm_sq();
+                // Jump detected in [t_before, t_before + dt_taken].
+                // Locate the jump time inside the step and jump from the
+                // state at that time (not from the step start or end).
+                //
+                // The norm ‖ψ(θ)‖² of the cubic Hermite interpolant is
+                // bisected for ‖ψ(θ)‖² = r, θ in [0,1].
+                // Hermite data: ψ0 = ψ(t), ψ1 = ψ(t+h), f0, f1 = -iH_eff ψ.
+                const Real h = result.dt_taken;
+                system_->apply_Heff(psi_before_,   f0_);
+                system_->apply_Heff(psi_proposed_, f1_);
 
-                // Use psi_proposed_ as the pre-jump state
-                // (it has the lowest norm, closest to the jump moment)
-                // In Phase 1 we do not locate the exact jump time.
+                auto hermite = [&](Real th) {
+                    const Real th2 = th * th, th3 = th2 * th;
+                    const Real h00 =  2.0*th3 - 3.0*th2 + 1.0;
+                    const Real h10 =        th3 - 2.0*th2 + th;
+                    const Real h01 = -2.0*th3 + 3.0*th2;
+                    const Real h11 =        th3 -     th2;
+                    psi_interp_.copy_from(psi_before_);
+                    psi_interp_.scale(Scalar{h00, 0.0});
+                    psi_interp_.add_scaled(f0_,           Scalar{h10 * h, 0.0});
+                    psi_interp_.add_scaled(psi_proposed_, Scalar{h01,     0.0});
+                    psi_interp_.add_scaled(f1_,           Scalar{h11 * h, 0.0});
+                    return psi_interp_.norm_sq();
+                };
 
-                // Compute per-channel jump probabilities
-                // Use psi_before_ (the state at t_before) for probability
-                // weights — this is the pre-step state where we know
-                // ‖ψ‖² was still above r.
+                // Invariant: g(lo) > r >= g(hi)
+                Real lo = 0.0, hi = 1.0, theta = 1.0;
+                for (int it = 0; it < config_.jump_bisect_max; ++it) {
+                    theta = 0.5 * (lo + hi);
+                    const Real g = hermite(theta);
+                    if (g > core.r) lo = theta; else hi = theta;
+                    if (std::abs(g - core.r) < config_.jump_tol) break;
+                }
+                const Real norm_before = hermite(theta);   // psi_interp_ = ψ(t_jump)
+                const Real t_jump = core.t + theta * h;
+
+                // The jump acts on the state at the jump time
+                core.psi.copy_from(psi_interp_);
+
+                // Per-channel jump probabilities at the jump time
                 const Real p_total = system_->jump_probabilities(
                     core.psi, psi_scratch_, prob_scratch_);
 
@@ -179,7 +211,7 @@ public:
                 // Apply jump: |ψ⟩ → Lₖ|ψ⟩ / ‖Lₖ|ψ⟩‖
                 system_->apply_jump(k, core.psi, psi_scratch_);
 
-                // Advance time to jump location
+                // Advance time to the located jump time
                 core.t = t_jump;
 
                 // Redraw jump threshold (INV-2: always fresh after jump)
@@ -278,6 +310,8 @@ private:
     StateVector           psi_scratch_;    // general scratch
     StateVector           psi_proposed_;   // proposed state after ODE step
     StateVector           psi_before_;     // state saved before each step
+    StateVector           psi_interp_;     // Hermite-interpolated state (jump location)
+    StateVector           f0_, f1_;        // -iH_eff psi at step ends (Hermite data)
     StateVector           accum_tmp_;      // RHS accumulation temporary
     mutable std::vector<Real> prob_scratch_;  // per-channel jump probabilities
 };

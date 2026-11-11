@@ -6,6 +6,8 @@
 #include "liquid/core/config.hpp"
 #include "liquid/linalg/dense.hpp"
 #include "liquid/ode/rk4.hpp"
+#include "liquid/ode/dopri45.hpp"
+#include <type_traits>
 #include "liquid/trajectory/trajectory_state.hpp"
 #include "liquid/trajectory/mcwf_propagator.hpp"
 #include "liquid/ensemble/running_statistics.hpp"
@@ -61,6 +63,20 @@ public:
         , config_(config)
     {
         assert(system_ != nullptr);
+    }
+
+    // Build the stepper from PropagatorConfig so atol/rtol/dt_max are honoured
+    // (previously a default-constructed stepper ignored them).
+    static StepperType make_stepper(const PropagatorConfig& pc) {
+        if constexpr (std::is_same_v<StepperType, ode::DormandPrince45>) {
+            ode::DormandPrince45Config c;
+            c.atol = pc.atol;  c.rtol = pc.rtol;
+            c.dt_initial = pc.dt_initial;
+            c.dt_min = pc.dt_min;  c.dt_max = pc.dt_max;
+            return StepperType(c);
+        } else {
+            return StepperType();
+        }
     }
 
     EnsembleResult run(const StateVector& psi0, Real t0, Real t_final) {
@@ -123,7 +139,7 @@ public:
 #ifdef _OPENMP
                 if (actual_threads > 1) tid = omp_get_thread_num();
 #endif
-                StepperType stepper;
+                StepperType stepper = make_stepper(config_.propagator);
                 stepper.reset(config_.propagator.dt_initial);
                 PropType prop(system_, stepper, config_.propagator);
 
