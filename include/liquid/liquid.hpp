@@ -41,3 +41,5 @@
 #include "liquid/ensemble/smart_policies.hpp"
 #include "liquid/ensemble/ml_policy.hpp"
 #include "liquid/simulation/parameter_sweep.hpp"
+#include "liquid/simulation/time_series.hpp"
+#include "liquid/reference/lindblad_solver.hpp"

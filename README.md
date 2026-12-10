@@ -24,6 +24,9 @@ sparse operator support, and an optional machine-learning allocation policy.
    - [Stopping criteria](#stopping-criteria)
    - [Parameter sweeps](#parameter-sweeps)
    - [ML policy](#ml-policy)
+   - [Time series](#time-series)
+   - [Reference solver](#reference-solver)
+   - [ACO parameter sweep](#aco-parameter-sweep)
 6. [Examples](#examples)
    - [Two-level decay](#example-1-two-level-decay)
    - [Driven qubit steady state](#example-2-driven-qubit-steady-state)
@@ -127,7 +130,7 @@ git clone https://github.com/yourorg/LiQuID
 cd LiQuID
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j$(nproc)
-ctest --test-dir build        # run all 141 tests
+ctest --test-dir build        # run all 153 tests
 ```
 
 #### CMake options
@@ -526,6 +529,89 @@ AllocatorPolicy my_policy = [](const EnsembleSummary& s) -> AllocationDecision {
 
 ---
 
+### Time series
+
+`TimeSeriesBuilder` returns the curve ⟨O⟩(t) instead of one value at the final
+time. Each trajectory is integrated once and sampled along the way, so the cost
+is one `Simulation::run`, not one run per time point. It has its own thread pool
+(`std::thread`, link with `-pthread`) and its own adaptive stopping rule.
+
+```cpp
+SparseOpenSystem system(H, LindbladSet<SparseTag>(std::move(jumps)));
+
+auto res = TimeSeriesBuilder(system)
+    .times(0.0, 60.0, 4001)          // output grid, inclusive
+    .stop_at_sem(0.01)               // adaptive N (or .trajectories(1000))
+    .seed(1212)
+    .dt(2e-3).tolerances(1e-9, 1e-7)
+    .observe("Pe",    p_atom)        // SparseOperator, DenseOperator or callable
+    .observe("n_cav", n_cavity)
+    .run(psi0);
+
+res.mean(0, j);  res.sem(0, j);      // observable index, time index
+res.save_tsv("out.dat");
+```
+
+| Method | Meaning |
+|---|---|
+| `times(t0, t1, n)` / `times(grid)` | Output grid; the first sample is `psi0` |
+| `observe(name, op)` | Dense/sparse operator, or `(psi) -> Real` callable (must be reentrant and normalise by ⟨ψ\|ψ⟩ itself) |
+| `trajectories(n)` | Fixed N |
+| `stop_at_sem(eps)` | Stop when the absolute SEM ≤ `eps` for every observable at every time |
+| `stop_at_rel_sem(eps, floor)` | Relative SEM with a floor, so zero crossings do not make the target unreachable |
+| `min_trajectories`, `max_trajectories`, `max_wall_time` | Limits |
+| `seed`, `threads`, `dt`, `dt_max`, `tolerances`, `progress` | Seed, thread count (0 = all cores), solver settings |
+
+Trajectory *i* always uses seed (`global_seed`, *i*), so an adaptive run that
+stops at N is the same ensemble as a fixed run with `.trajectories(N)`, and
+the samples do not depend on the thread count. A trajectory that fails
+numerically is dropped whole and counted in `failed`. The result also reports
+`converged`, `stop_reason` and `achieved` (worst statistic divided by target).
+
+### Reference solver
+
+`LindbladSolver` integrates the Lindblad master equation deterministically
+(dense or sparse time-independent systems) with the library's
+`DormandPrince45`. It is a ground truth for validating MCWF ensembles inside
+LiQuID, without QuTiP. It stores the full density matrix, so it is practical up
+to a few hundred states.
+
+```cpp
+auto mc  = TimeSeriesBuilder(system).times(0, 60, 401).stop_at_sem(0.01)
+               .observe("Pe", p_atom).run(psi0);
+auto ref = LindbladSolver(system).times(mc.times)      // same grid
+               .observe("Pe", p_atom).run(psi0);
+
+auto rep = compare(mc, ref);   // errors and z-scores per observable
+rep.print();                   // passes when max |z| <= 4
+```
+
+### ACO parameter sweep
+
+`ACOSweep` is an opt-in header (`#include "liquid/simulation/aco_sweep.hpp"`).
+`ParameterSweep` spends the same trajectory budget on every parameter value,
+although convergence is much slower near resonances and phase boundaries.
+`ACOSweep` treats the grid as a graph, keeps a persistent accumulator per node,
+and sends batches of trajectories to the hardest nodes (ant-colony pheromone
+update) until every node reaches `precision_target`.
+
+```cpp
+auto result = ACOSweepBuilder{}
+    .parameter("Omega", {0.1, 0.5, 1.0, 1.5, 2.0})
+    .simulation_factory([&](double omega) { return make_sim(omega); })
+    .initial_state(psi0).time_interval(0.0, T)
+    .pilot_trajectories(200).num_ants(8).num_iterations(40).batch_size(100)
+    .evaporation_rate(0.15).alpha(1.0).beta(2.0)
+    .precision_target(0.01).max_trajectories_per_node(500000)
+    .build().run();
+
+result.print_summary();
+result.save_csv("aco.csv");
+result.savings_factor(10000);   // fixed-N total / ACO total
+```
+
+---
+
 ## Examples
 
 ### Example 1: Two-level decay
@@ -833,7 +919,9 @@ int main() {
 ## Architecture overview
 
 ```
-Layer 5  Application    SimulationBuilder, Simulation, ParameterSweep, output
+Layer 5  Application    SimulationBuilder, Simulation, ParameterSweep,
+                        TimeSeriesBuilder, ACOSweep (opt-in), output
+         Reference      LindbladSolver + compare() (deterministic ground truth)
 Layer 4  Ensemble       RunningStatistics, ObservableAccumulator,
                         ConvergenceMonitor, AdaptiveAllocator (ML seam),
                         EnsembleManager (OpenMP batches)
@@ -979,6 +1067,9 @@ ctest --test-dir build --output-on-failure
 | test_sparse | 13 | CSR format, matvec, adjoint, SparseOpenSystem |
 | test_ml_policy | 15 | Feature extraction, MLP training, policy interface |
 | test_parameter_sweep | 11 | Builder, range generation, CSV/JSON output |
+| test_time_series | 6 | Exact decay curve, thread-count independence, adaptive stopping, TSV output |
+| test_lindblad_solver | 5 | Reference solver vs analytic results, MCWF comparison and its failure detection |
+| test_aco_sweep | 1 | Node estimates against the exact decay law |
 | val_two_level_decay | 5 | KS test on jump times, ensemble vs analytic |
 | val_driven_two_level | 3 | Rabi oscillations, steady-state formula |
 | val_ensemble_convergence | 4 | SEM ∝ 1/√N, convergence stopping |
@@ -986,7 +1077,7 @@ ctest --test-dir build --output-on-failure
 | val_smart_stopping | 5 | Wall-clock budget, SEM scaling |
 | val_ml_policy | 6 | Online training, physics correctness |
 | val_parameter_sweep | 4 | Sweep physics, CSV round-trip |
-| **Total** | **141** | |
+| **Total** | **153** | |
 
 ---
 

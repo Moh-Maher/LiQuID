@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(LiQuID VERSION 0.7.0 LANGUAGES CXX)
+project(LiQuID VERSION 0.8.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,6 +31,9 @@ if(LIQUID_OPENMP)
     endif()
 endif()
 
+# ── Threads (TimeSeriesBuilder uses std::thread) ─────────────────────────────
+find_package(Threads REQUIRED)
+
 # ── Core library (rng.cpp is the only compiled unit) ─────────────────────────
 add_library(liquid STATIC src/core/rng.cpp)
 target_include_directories(liquid PUBLIC
@@ -42,6 +45,7 @@ target_compile_options(liquid PRIVATE
     $<$<CONFIG:Release>:${LIQUID_REL}>
     $<$<CONFIG:Debug>:${LIQUID_DBG}>
     $<$<BOOL:${LIQUID_SANITIZE}>:${LIQUID_SAN}>)
+target_link_libraries(liquid PUBLIC Threads::Threads)
 if(OpenMP_CXX_FOUND AND LIQUID_OPENMP)
     target_link_libraries(liquid PUBLIC OpenMP::OpenMP_CXX)
 endif()
@@ -84,6 +88,9 @@ if(LIQUID_TESTS)
     liquid_test(test_sparse            tests/unit/test_sparse.cpp)
     liquid_test(test_ml_policy         tests/unit/test_ml_policy.cpp)
     liquid_test(test_parameter_sweep   tests/unit/test_parameter_sweep.cpp)
+    liquid_test(test_time_series       tests/unit/test_time_series.cpp)
+    liquid_test(test_lindblad_solver   tests/unit/test_lindblad_solver.cpp)
+    liquid_test(test_aco_sweep         tests/unit/test_aco_sweep.cpp)
 
     # Validation tests
     liquid_validation(val_two_level_decay    tests/validation/two_level_decay.cpp)
@@ -95,13 +102,17 @@ if(LIQUID_TESTS)
     liquid_validation(val_parameter_sweep    tests/validation/parameter_sweep_validation.cpp)
 endif()
 
-# ── Examples ──────────────────────────────────────────────────────────────────
+# ── Examples (tutorials/basics/*.cpp) ────────────────────────────────────────
 if(LIQUID_EXAMPLES)
-    add_executable(jc_steady_state examples/jc_steady_state.cpp)
-    target_link_libraries(jc_steady_state PRIVATE liquid)
-    target_compile_options(jc_steady_state PRIVATE
-        ${LIQUID_WARN} -Wno-unused-variable
-        $<$<CONFIG:Release>:${LIQUID_REL}>)
+    file(GLOB LIQUID_TUTORIALS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tutorials/basics/*.cpp)
+    foreach(src ${LIQUID_TUTORIALS})
+        get_filename_component(name ${src} NAME_WE)
+        add_executable(tutorial_${name} ${src})
+        target_link_libraries(tutorial_${name} PRIVATE liquid)
+        target_compile_options(tutorial_${name} PRIVATE
+            ${LIQUID_WARN} -Wno-unused-variable
+            $<$<CONFIG:Release>:${LIQUID_REL}>)
+    endforeach()
 endif()
 
 # ── Summary ───────────────────────────────────────────────────────────────────
