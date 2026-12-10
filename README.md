@@ -1113,23 +1113,7 @@ Phase 3 roadmap item).
 
 ## Citation
 
-If you use LiQuID in your research, please cite the software, dataset, and the associated scientific publication.
-
-### Software
-
-Mohammed, Mohammed Maher Abdelrahim (2026),  
-**LiQuID — Lindblad Quantum Integrated Dynamics**,  
-Zenodo, 2026.  
-DOI: https://doi.org/10.5281/zenodo.20664622
-
-### Dataset
-
-Mohammed, Mohammed Maher Abdelrahim (2026),  
-**LiQuID — Lindblad Quantum Integrated Dynamics**,  
-Mendeley Data, V2, 2026.  
-DOI: https://doi.org/10.17632/zm9s954bnn.2
-
-### Scientific publication
+If you use **LiQuID** in your research, please cite the accompanying paper:
 
 Mohammed, Mohammed Maher Abdelrahim (2026),  
 **“Observable-Dependent Convergence in Monte Carlo Wave-Function Simulations and an Adaptive Remedy,”**  
