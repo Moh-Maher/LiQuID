@@ -2,7 +2,6 @@
 
 [![Software DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.25080803-blue)](https://doi.org/10.5281/zenodo.25080803)
 [![Paper](https://img.shields.io/badge/Paper-Computer%20Physics%20Communications%202026-blue)](https://doi.org/10.1016/j.cpc.2026.110477)
-[![Dataset](https://img.shields.io/badge/Dataset-Mendeley%20Data%20V2-blue)](https://doi.org/10.17632/zm9s954bnn.2)
 
 A high-performance C++17 framework for simulating open quantum systems using the
 Monte Carlo Wave Function (MCWF) method, with adaptive trajectory management,
