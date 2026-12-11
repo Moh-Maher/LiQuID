@@ -1,6 +1,6 @@
 # LiQuID — Lindblad Quantum Integrated Dynamics
 
-[![Software DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.20664622-blue)](https://doi.org/10.5281/zenodo.20664622)
+[![Software DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.20664622-blue)](https://zenodo.org/records/25080803)
 [![Paper](https://img.shields.io/badge/Paper-Computer%20Physics%20Communications%202026-blue)](https://doi.org/10.1016/j.cpc.2026.110477)
 [![Dataset](https://img.shields.io/badge/Dataset-Mendeley%20Data%20V2-blue)](https://doi.org/10.17632/zm9s954bnn.2)
 
